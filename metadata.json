@@ -1,0 +1,6 @@
+{
+  "name": "RupeeOS Ledger",
+  "description": "A professional stock trading journal and portfolio ledger with Indian stock taxes, capital drawdown metrics, and interactive return rate simulators.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
