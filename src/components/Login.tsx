@@ -78,7 +78,7 @@ export default function Login({ onLoginSuccess, defaultEmail = 'prashant.kumar@r
         </div>
 
         {/* Quick Demo Credentials Help */}
-        <div 
+        {/* <div 
           onClick={handleQuickFill}
           className="mb-6 p-3 bg-indigo-50/50 dark:bg-indigo-950/20 border border-indigo-100/60 dark:border-indigo-900/30 rounded-xl flex items-start gap-2.5 cursor-pointer hover:bg-indigo-50 dark:hover:bg-indigo-950/30 transition-colors group"
           id="quick-credentials-box"
@@ -90,7 +90,7 @@ export default function Login({ onLoginSuccess, defaultEmail = 'prashant.kumar@r
               Click here to automatically load pre-filled credentials.
             </p>
           </div>
-        </div>
+        </div> */}
 
         {/* Login Form */}
         <form onSubmit={handleSubmit} className="space-y-4">
