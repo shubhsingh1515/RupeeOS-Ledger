@@ -20,9 +20,11 @@ import {
   Clock,
   PieChart as PieIcon,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  SlidersHorizontal,
+  Percent
 } from 'lucide-react';
-import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, Legend, PieChart, Pie, Cell } from 'recharts';
+import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, Legend, PieChart, Pie, Cell, AreaChart, Area } from 'recharts';
 import { Investment, AssetType, InvestmentStatus } from '../types';
 
 interface InvestmentPortfolioProps {
@@ -38,9 +40,19 @@ export default function InvestmentPortfolio({
   onEditInvestment,
   onDeleteInvestment
 }: InvestmentPortfolioProps) {
-  const [portfolioTab, setPortfolioTab] = useState<'holdings' | 'analytics'>('holdings');
+  const [portfolioTab, setPortfolioTab] = useState<'holdings' | 'analytics' | 'forecast'>('holdings');
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<string>('All');
+
+  // Portfolio Future Projection / Compound Interest Forecast States
+  const [forecastBaseType, setForecastBaseType] = useState<'current' | 'invested' | 'custom'>('current');
+  const [forecastCustomBase, setForecastCustomBase] = useState<number>(100000);
+  const [forecastRate, setForecastRate] = useState<number>(18); // default 18% p.a.
+  const [forecastYears, setForecastYears] = useState<number>(5); // default 5 years
+  const [forecastSipAmount, setForecastSipAmount] = useState<number>(0);
+  const [hasSipInitialized, setHasSipInitialized] = useState<boolean>(false);
+  const [forecastCompounding, setForecastCompounding] = useState<'annually' | 'half-yearly' | 'monthly'>('annually');
+  const [forecastApplyTax, setForecastApplyTax] = useState<boolean>(false);
   
   // Modals state
   const [showAddModal, setShowAddModal] = useState(false);
@@ -97,6 +109,118 @@ export default function InvestmentPortfolio({
   const totalDividends = useMemo(() => {
     return investments.reduce((acc, inv) => acc + inv.dividend, 0);
   }, [investments]);
+
+  // Auto-initialize forecast SIP from actual active SIPs
+  React.useEffect(() => {
+    if (!hasSipInitialized && totalMonthlySIP > 0) {
+      setForecastSipAmount(totalMonthlySIP);
+      setHasSipInitialized(true);
+    }
+  }, [totalMonthlySIP, hasSipInitialized]);
+
+  // Computes the projection details year-by-year based on Investment Portfolio
+  const forecastData = useMemo(() => {
+    let baseAmount = forecastCustomBase;
+    if (forecastBaseType === 'current') {
+      baseAmount = currentValue;
+    } else if (forecastBaseType === 'invested') {
+      baseAmount = totalInvested;
+    }
+
+    const rate = forecastRate / 100;
+    const years = forecastYears;
+    const sip = forecastSipAmount;
+
+    // Monthly interest rate calculation based on compounding mode
+    let r_m = 0;
+    if (forecastCompounding === 'annually') {
+      r_m = Math.pow(1 + rate, 1 / 12) - 1;
+    } else if (forecastCompounding === 'half-yearly') {
+      r_m = Math.pow(1 + rate / 2, 2 / 12) - 1;
+    } else { // monthly
+      r_m = rate / 12;
+    }
+
+    let runningBalance = baseAmount;
+    let totalInvestedAcc = baseAmount;
+
+    const yearlyData = [];
+
+    // Base Year 0
+    yearlyData.push({
+      year: 0,
+      yearLabel: 'Now',
+      beginningValue: baseAmount,
+      contributions: 0,
+      gains: 0,
+      endingValue: baseAmount,
+      totalInvested: baseAmount,
+      totalGains: 0,
+      taxEstimate: 0,
+      netValue: baseAmount,
+      inflationAdjustedEndingValue: baseAmount
+    });
+
+    for (let y = 1; y <= years; y++) {
+      const yearBeginningValue = runningBalance;
+      let yearContributions = 0;
+      let yearGains = 0;
+
+      for (let m = 1; m <= 12; m++) {
+        // Contribute at start of month
+        if (sip > 0) {
+          runningBalance += sip;
+          yearContributions += sip;
+          totalInvestedAcc += sip;
+        }
+
+        // Apply monthly interest compounding
+        const interest = runningBalance * r_m;
+        runningBalance += interest;
+        yearGains += interest;
+      }
+
+      const yearGainsTotal = runningBalance - totalInvestedAcc;
+      
+      // LTCG tax (12.5% on gains over 1.25L)
+      let taxEstimate = 0;
+      if (forecastApplyTax) {
+        const taxableGains = Math.max(0, yearGainsTotal - 125000);
+        taxEstimate = taxableGains * 0.125;
+      }
+
+      const netValue = runningBalance - taxEstimate;
+      
+      // Inflation adjustment (6% p.a.)
+      const inflationFactor = Math.pow(1 + 0.06, y);
+      const inflationAdjustedEndingValue = runningBalance / inflationFactor;
+
+      yearlyData.push({
+        year: y,
+        yearLabel: `Yr ${y}`,
+        beginningValue: Number(yearBeginningValue.toFixed(2)),
+        contributions: Number(yearContributions.toFixed(2)),
+        gains: Number(yearGains.toFixed(2)),
+        endingValue: Number(runningBalance.toFixed(2)),
+        totalInvested: Number(totalInvestedAcc.toFixed(2)),
+        totalGains: Number(yearGainsTotal.toFixed(2)),
+        taxEstimate: Number(taxEstimate.toFixed(2)),
+        netValue: Number(netValue.toFixed(2)),
+        inflationAdjustedEndingValue: Number(inflationAdjustedEndingValue.toFixed(2))
+      });
+    }
+
+    return {
+      yearlyData,
+      finalValue: runningBalance,
+      finalInvested: totalInvestedAcc,
+      finalGains: runningBalance - totalInvestedAcc,
+      finalTax: yearlyData[yearlyData.length - 1].taxEstimate,
+      finalNetValue: yearlyData[yearlyData.length - 1].netValue,
+      finalInflationValue: yearlyData[yearlyData.length - 1].inflationAdjustedEndingValue,
+      multiplier: totalInvestedAcc > 0 ? runningBalance / totalInvestedAcc : 1
+    };
+  }, [forecastBaseType, forecastCustomBase, forecastRate, forecastYears, forecastSipAmount, forecastCompounding, forecastApplyTax, currentValue, totalInvested]);
 
   // Asset type allocations
   const allocationData = useMemo(() => {
@@ -236,14 +360,22 @@ export default function InvestmentPortfolio({
           >
             📊 Asset Allocation
           </button>
+          <button
+            onClick={() => setPortfolioTab('forecast')}
+            className={`px-4 py-1.5 rounded-lg text-xs font-semibold tracking-tight transition-all ${portfolioTab === 'forecast' ? 'bg-white text-slate-950 shadow-sm dark:bg-zinc-950 dark:text-zinc-50' : 'text-slate-500 hover:text-slate-900'}`}
+          >
+            🔮 Future Projection
+          </button>
         </div>
 
-        <button
-          onClick={() => setShowAddModal(true)}
-          className="flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 rounded-xl text-xs font-bold text-white shadow-sm tracking-tight transition-all active:scale-95"
-        >
-          <Plus size={14} /> Record Investment
-        </button>
+        {portfolioTab !== 'forecast' && (
+          <button
+            onClick={() => setShowAddModal(true)}
+            className="flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 rounded-xl text-xs font-bold text-white shadow-sm tracking-tight transition-all active:scale-95"
+          >
+            <Plus size={14} /> Record Investment
+          </button>
+        )}
       </div>
 
       {portfolioTab === 'analytics' ? (
@@ -345,6 +477,385 @@ export default function InvestmentPortfolio({
           </div>
         </div>
 
+      ) : portfolioTab === 'forecast' ? (
+        <div className="space-y-6 animate-in fade-in duration-200" id="portfolio-forecast-tab-panel">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            
+            {/* Left Column: Interactive Settings Console */}
+            <div className="lg:col-span-4 bg-white dark:bg-zinc-900 border border-slate-100 dark:border-zinc-800 rounded-2xl shadow-sm p-6 space-y-6 flex flex-col justify-between">
+              <div>
+                <div className="flex items-center gap-2 mb-4">
+                  <span className="p-1.5 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 rounded-lg">
+                    <SlidersHorizontal size={16} />
+                  </span>
+                  <h3 className="font-semibold text-slate-900 dark:text-zinc-50 text-sm font-display">Forecast Controller</h3>
+                </div>
+
+                <div className="space-y-5 text-xs">
+                  
+                  {/* Initial Capital Source */}
+                  <div className="space-y-2">
+                    <label className="block text-slate-500 font-bold uppercase tracking-wider font-mono text-[9px]">
+                      Initial Principal Source
+                    </label>
+                    <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 dark:bg-zinc-950 rounded-xl border border-slate-100 dark:border-zinc-800">
+                      {[
+                        { id: 'current', label: 'Portfolio Val' },
+                        { id: 'invested', label: 'Capital Base' },
+                        { id: 'custom', label: 'Custom Base' }
+                      ].map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setForecastBaseType(opt.id as any)}
+                          className={`py-1.5 px-1 rounded-lg text-[10px] font-bold text-center transition-all ${
+                            forecastBaseType === opt.id
+                              ? 'bg-white text-slate-950 shadow-sm dark:bg-zinc-900 dark:text-zinc-100'
+                              : 'text-slate-400 dark:text-zinc-500 hover:text-slate-600'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Principal Value Input (if custom) */}
+                  {forecastBaseType === 'custom' ? (
+                    <div className="space-y-1.5 animate-in slide-in-from-top duration-200">
+                      <label className="block text-slate-500 font-bold font-mono text-[9px] uppercase">
+                        Principal Amount (₹)
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={forecastCustomBase}
+                        onChange={(e) => setForecastCustomBase(Math.max(0, Number(e.target.value)))}
+                        className="w-full px-3 py-2 border border-slate-200 dark:border-zinc-800 rounded-xl bg-white dark:bg-zinc-950 font-mono font-bold text-slate-800 dark:text-zinc-100 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                      />
+                    </div>
+                  ) : (
+                    <div className="p-3 bg-slate-50 dark:bg-zinc-950/40 rounded-xl border border-slate-100 dark:border-zinc-800 font-mono flex justify-between items-center text-[11px]">
+                      <span className="text-slate-400 font-semibold">Active Amount:</span>
+                      <strong className="text-slate-800 dark:text-zinc-100 font-black">
+                        {formatCurrency(forecastBaseType === 'current' ? currentValue : totalInvested)}
+                      </strong>
+                    </div>
+                  )}
+
+                  {/* Return Rate (% p.a.) */}
+                  <div className="space-y-2">
+                    <div className="flex justify-between items-center">
+                      <label className="text-slate-500 font-bold uppercase tracking-wider font-mono text-[9px]">
+                        Target Return Rate
+                      </label>
+                      <span className="px-2 py-0.5 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 font-mono font-extrabold rounded-lg">
+                        {forecastRate}% p.a.
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min="1"
+                      max="100"
+                      step="0.5"
+                      value={forecastRate}
+                      onChange={(e) => setForecastRate(Number(e.target.value))}
+                      className="w-full accent-indigo-600 h-1.5 bg-slate-100 dark:bg-zinc-800 rounded-lg cursor-pointer"
+                    />
+                    <div className="flex justify-between text-[9px] text-slate-400 font-mono font-bold">
+                      <span>1% p.a.</span>
+                      <span className="text-indigo-500">18% (Avg Mutual Fund)</span>
+                      <span>100% p.a.</span>
+                    </div>
+                  </div>
+
+                  {/* Time Horizon (Years) */}
+                  <div className="space-y-2">
+                    <div className="flex justify-between items-center">
+                      <label className="text-slate-500 font-bold uppercase tracking-wider font-mono text-[9px]">
+                        Time Horizon
+                      </label>
+                      <span className="px-2 py-0.5 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 font-mono font-extrabold rounded-lg">
+                        {forecastYears} Years
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min="1"
+                      max="25"
+                      step="1"
+                      value={forecastYears}
+                      onChange={(e) => setForecastYears(Number(e.target.value))}
+                      className="w-full accent-indigo-600 h-1.5 bg-slate-100 dark:bg-zinc-800 rounded-lg cursor-pointer"
+                    />
+                    <div className="flex justify-between text-[9px] text-slate-400 font-mono font-bold">
+                      <span>1 Year</span>
+                      <span>5 Years</span>
+                      <span>25 Years</span>
+                    </div>
+                  </div>
+
+                  {/* Monthly SIP contribution */}
+                  <div className="space-y-1.5">
+                    <div className="flex justify-between items-center">
+                      <label className="text-slate-500 font-bold uppercase tracking-wider font-mono text-[9px]">
+                        Monthly Contribution / SIP (₹)
+                      </label>
+                      {forecastSipAmount > 0 && (
+                        <span className="text-[9px] text-emerald-500 font-bold font-mono">
+                          +{formatCurrency(forecastSipAmount * 12)}/yr
+                        </span>
+                      )}
+                    </div>
+                    <div className="relative">
+                      <span className="absolute left-3 top-2.5 text-slate-400 font-bold font-mono">₹</span>
+                      <input
+                        type="number"
+                        min="0"
+                        step="500"
+                        placeholder="0 (Optional SIP)"
+                        value={forecastSipAmount === 0 ? '' : forecastSipAmount}
+                        onChange={(e) => setForecastSipAmount(Math.max(0, Number(e.target.value)))}
+                        className="w-full pl-7 pr-3 py-2 border border-slate-200 dark:border-zinc-800 rounded-xl bg-white dark:bg-zinc-950 font-mono font-bold text-slate-800 dark:text-zinc-100 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Compounding Frequency */}
+                  <div className="space-y-2">
+                    <label className="block text-slate-500 font-bold uppercase tracking-wider font-mono text-[9px]">
+                      Compounding Frequency
+                    </label>
+                    <div className="grid grid-cols-3 gap-1 p-1 bg-slate-50 dark:bg-zinc-950 rounded-xl border border-slate-100 dark:border-zinc-800">
+                      {[
+                        { id: 'annually', label: 'Annually' },
+                        { id: 'half-yearly', label: '6-Months' },
+                        { id: 'monthly', label: 'Monthly' }
+                      ].map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setForecastCompounding(opt.id as any)}
+                          className={`py-1.5 px-1 rounded-lg text-[9px] font-bold text-center transition-all ${
+                            forecastCompounding === opt.id
+                              ? 'bg-white text-slate-950 shadow-sm dark:bg-zinc-900 dark:text-zinc-100'
+                              : 'text-slate-400 dark:text-zinc-500 hover:text-slate-600'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Indian LTCG Tax Toggle (Union Budget 2024: 12.5% on gains over 1.25 Lakh) */}
+                  <div className="pt-2 border-t border-slate-100 dark:border-zinc-800 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <div className="flex flex-col">
+                        <span className="text-[10px] font-bold text-slate-700 dark:text-zinc-300">Indian LTCG Taxation</span>
+                        <span className="text-[8px] text-slate-400">Apply 12.5% tax on capital gains &gt; ₹1.25L</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setForecastApplyTax(!forecastApplyTax)}
+                        className={`w-9 h-5 rounded-full p-0.5 transition-colors focus:outline-none ${
+                          forecastApplyTax ? 'bg-indigo-600' : 'bg-slate-200 dark:bg-zinc-850'
+                        }`}
+                      >
+                        <div
+                          className={`w-4 h-4 rounded-full bg-white transition-transform ${
+                            forecastApplyTax ? 'translate-x-4' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  </div>
+
+                </div>
+              </div>
+
+              {/* Informative advice */}
+              <div className="mt-4 p-3 bg-indigo-50/30 dark:bg-indigo-950/10 rounded-xl border border-indigo-100/30 dark:border-indigo-900/20 text-[9px] text-slate-400 leading-relaxed font-semibold">
+                💡 Compounding is the eighth wonder of the world. Compound rate of <strong className="text-indigo-500">{forecastRate}%</strong> could turn your principal of <strong className="text-slate-800 dark:text-zinc-300">{formatCurrency(forecastBaseType === 'current' ? currentValue : forecastBaseType === 'invested' ? totalInvested : forecastCustomBase)}</strong> into <strong className="text-emerald-500">{formatCurrency(forecastData.finalValue)}</strong> in {forecastYears} years!
+              </div>
+
+            </div>
+
+            {/* Right Column: Visual Dashboard */}
+            <div className="lg:col-span-8 space-y-6">
+              
+              {/* Core Output Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                
+                {/* Total Future Value */}
+                <div className="p-4 bg-white dark:bg-zinc-900 border border-slate-100 dark:border-zinc-800 rounded-2xl shadow-sm relative overflow-hidden">
+                  <span className="text-[10px] font-bold text-indigo-500 font-mono uppercase block">Projected Value</span>
+                  <h4 className="text-xl font-extrabold text-slate-900 dark:text-zinc-50 font-display mt-1">
+                    {formatCurrency(forecastApplyTax ? forecastData.finalNetValue : forecastData.finalValue)}
+                  </h4>
+                  <div className="mt-1 flex items-center justify-between text-[10px] text-slate-400">
+                    <span>Wealth Multiplier:</span>
+                    <span className="font-extrabold text-indigo-600 dark:text-indigo-400 font-mono bg-indigo-50 dark:bg-indigo-950/40 px-1.5 py-0.5 rounded-md">
+                      {forecastData.multiplier.toFixed(2)}x
+                    </span>
+                  </div>
+                </div>
+
+                {/* Total Investment Principal */}
+                <div className="p-4 bg-white dark:bg-zinc-900 border border-slate-100 dark:border-zinc-800 rounded-2xl shadow-sm">
+                  <span className="text-[10px] font-bold text-slate-400 font-mono uppercase block">Total Contributions</span>
+                  <h4 className="text-xl font-extrabold text-slate-800 dark:text-zinc-200 font-display mt-1">
+                    {formatCurrency(forecastData.finalInvested)}
+                  </h4>
+                  <p className="mt-1 text-[10px] text-slate-400 font-mono">
+                    Base + {forecastSipAmount > 0 ? `₹${forecastSipAmount}/mo SIP` : 'No SIP additions'}
+                  </p>
+                </div>
+
+                {/* Compound Wealth Gained */}
+                <div className="p-4 bg-white dark:bg-zinc-900 border border-slate-100 dark:border-zinc-800 rounded-2xl shadow-sm">
+                  <span className="text-[10px] font-bold text-emerald-500 font-mono uppercase block">Compound Interest</span>
+                  <h4 className="text-xl font-extrabold text-emerald-600 dark:text-emerald-400 font-display mt-1">
+                    +{formatCurrency(forecastData.finalGains)}
+                  </h4>
+                  <div className="mt-1 flex justify-between items-center text-[10px] text-slate-400">
+                    <span>{forecastApplyTax ? 'Est. LTCG Tax (12.5%):' : 'Excluding Tax:'}</span>
+                    <span className="font-bold font-mono text-rose-500">
+                      {forecastApplyTax ? `-${formatCurrency(forecastData.finalTax)}` : '₹0'}
+                    </span>
+                  </div>
+                </div>
+
+              </div>
+
+              {/* Area Chart: Stacked Growth of Portfolio */}
+              <div className="p-5 bg-white dark:bg-zinc-900 border border-slate-100 dark:border-zinc-800 rounded-2xl shadow-sm space-y-4">
+                <div className="flex justify-between items-center">
+                  <div>
+                    <h3 className="font-semibold text-slate-900 dark:text-zinc-100 font-display text-sm">Portfolio Compound Growth Over Time</h3>
+                    <p className="text-[10px] text-slate-400 font-mono">Invested Principal vs Accumulated Compound Wealth</p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="flex items-center gap-1 text-[10px] text-slate-500 font-mono font-bold">
+                      <span className="w-2.5 h-2.5 bg-indigo-600 rounded" />
+                      Principal
+                    </span>
+                    <span className="flex items-center gap-1 text-[10px] text-slate-500 font-mono font-bold">
+                      <span className="w-2.5 h-2.5 bg-emerald-500 rounded" />
+                      Gains
+                    </span>
+                  </div>
+                </div>
+
+                <div className="h-72 w-full text-xs animate-in fade-in duration-300">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart data={forecastData.yearlyData} margin={{ top: 10, right: 15, left: 15, bottom: 5 }}>
+                      <XAxis dataKey="yearLabel" stroke="#888888" fontSize={9} tickLine={false} axisLine={false} />
+                      <YAxis 
+                        stroke="#888888" 
+                        fontSize={9} 
+                        tickLine={false} 
+                        axisLine={false}
+                        tickFormatter={(val) => {
+                          if (val >= 10000000) return `₹${(val / 10000000).toFixed(1)}Cr`;
+                          if (val >= 100000) return `₹${(val / 100000).toFixed(1)}L`;
+                          if (val >= 1000) return `₹${(val / 1000).toFixed(0)}k`;
+                          return `₹${val}`;
+                        }}
+                      />
+                      <Tooltip 
+                        contentStyle={{ background: '#09090b', borderRadius: '12px', border: 'none', color: '#f4f4f5' }}
+                        formatter={(value: any, name: string) => {
+                          if (name === 'totalInvested') return [formatCurrency(Number(value)), 'Invested Capital'];
+                          if (name === 'totalGains') return [formatCurrency(Number(value)), 'Accumulated Wealth Gained'];
+                          return [value, name];
+                        }}
+                        labelFormatter={(label) => `Projection: ${label}`}
+                      />
+                      {/* Principal Stacked Area */}
+                      <Area 
+                        type="monotone" 
+                        dataKey="totalInvested" 
+                        stackId="1" 
+                        stroke="#4f46e5" 
+                        fill="#4f46e5" 
+                        fillOpacity={0.15} 
+                      />
+                      {/* Gains Stacked Area */}
+                      <Area 
+                        type="monotone" 
+                        dataKey="totalGains" 
+                        stackId="1" 
+                        stroke="#10b981" 
+                        fill="#10b981" 
+                        fillOpacity={0.2} 
+                      />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+
+            </div>
+
+          </div>
+
+          {/* Bottom Table: Exact Projection Table breakdown */}
+          <div className="bg-white dark:bg-zinc-900 border border-slate-100 dark:border-zinc-800 rounded-2xl shadow-sm overflow-hidden">
+            <div className="p-4 border-b border-slate-50 dark:border-zinc-800/60 flex justify-between items-center bg-slate-50/50 dark:bg-zinc-950/20">
+              <div>
+                <h3 className="font-semibold text-slate-900 dark:text-zinc-100 font-display text-xs">Yearly Portfolio Ledger Breakdown</h3>
+                <p className="text-[10px] text-slate-400 font-mono">Detailed compound growth ledger including taxes and inflation adjustments</p>
+              </div>
+              <span className="text-[10px] font-mono font-bold text-slate-400 italic">6% p.a. Inflation model adjusted</span>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-50/50 dark:bg-zinc-950/30 border-b border-slate-100 dark:border-zinc-800 font-mono text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                    <th className="p-4">Year</th>
+                    <th className="p-4 text-right">Beginning Capital</th>
+                    <th className="p-4 text-right">SIP contributions</th>
+                    <th className="p-4 text-right">Compound Gains</th>
+                    <th className="p-4 text-right">Accumulated Wealth</th>
+                    {forecastApplyTax && <th className="p-4 text-right">Est. Tax (LTCG)</th>}
+                    {forecastApplyTax && <th className="p-4 text-right font-bold text-indigo-500">Net Portfolio Value</th>}
+                    <th className="p-4 text-right text-indigo-500">Value (Adjusted for Inflation)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-50 dark:divide-zinc-800">
+                  {forecastData.yearlyData.map((row) => (
+                    <tr key={row.year} className="hover:bg-slate-50/50 dark:hover:bg-zinc-800/20 transition-all font-mono font-medium">
+                      <td className="p-4 text-slate-800 dark:text-zinc-200 font-extrabold">{row.year === 0 ? 'Now' : `Year ${row.year}`}</td>
+                      <td className="p-4 text-right text-slate-600 dark:text-zinc-400">{formatCurrency(row.beginningValue)}</td>
+                      <td className="p-4 text-right text-emerald-500">
+                        {row.contributions > 0 ? `+${formatCurrency(row.contributions)}` : '—'}
+                      </td>
+                      <td className="p-4 text-right text-emerald-500">
+                        {row.gains > 0 ? `+${formatCurrency(row.gains)}` : '—'}
+                      </td>
+                      <td className="p-4 text-right text-slate-900 dark:text-zinc-100 font-bold">{formatCurrency(row.endingValue)}</td>
+                      {forecastApplyTax && (
+                        <td className="p-4 text-right text-rose-500 font-semibold">
+                          {row.taxEstimate > 0 ? `-${formatCurrency(row.taxEstimate)}` : '—'}
+                        </td>
+                      )}
+                      {forecastApplyTax && (
+                        <td className="p-4 text-right text-slate-900 dark:text-zinc-100 font-extrabold bg-indigo-50/10 dark:bg-indigo-950/10">
+                          {formatCurrency(row.netValue)}
+                        </td>
+                      )}
+                      <td className="p-4 text-right text-indigo-600 dark:text-indigo-400 font-extrabold bg-indigo-50/30 dark:bg-indigo-950/20">
+                        {formatCurrency(row.inflationAdjustedEndingValue)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+        </div>
       ) : (
 
         /* PORTFOLIO HOLDINGS LIST */

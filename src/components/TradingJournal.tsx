@@ -36,7 +36,10 @@ import {
   Legend,
   LineChart,
   Line,
-  ReferenceLine
+  ReferenceLine,
+  BarChart,
+  Bar,
+  Cell
 } from 'recharts';
 import { Trade, MarketType, TradeType, TradeDirection, TradeStatus } from '../types';
 
@@ -203,6 +206,7 @@ export default function TradingJournal({
   const [showAddModal, setShowAddModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [editingTrade, setEditingTrade] = useState<Trade | null>(null);
+  const [showCelebrationModal, setShowCelebrationModal] = useState(false);
 
   // Simplified Add Trade form state
   const [newTrade, setNewTrade] = useState({
@@ -322,6 +326,78 @@ export default function TradingJournal({
       openCount: open.length
     };
   }, [trades, tradingCapital]);
+
+  // Month-by-month return on overall capital (aligned with Groww & INDmoney analytics)
+  const monthlyMetrics = useMemo(() => {
+    const monthlyData: Record<string, {
+      year: number;
+      month: number;
+      monthName: string;
+      label: string;
+      grossPnl: number;
+      netPnl: number;
+      tradesCount: number;
+    }> = {};
+
+    trades.forEach((t) => {
+      try {
+        const dateObj = new Date(t.date);
+        if (isNaN(dateObj.getTime())) return;
+
+        const year = dateObj.getFullYear();
+        const month = dateObj.getMonth(); // 0-11
+        const monthName = dateObj.toLocaleString('en-US', { month: 'long' });
+        const key = `${year}-${String(month + 1).padStart(2, '0')}`;
+        
+        const details = getTradeDetails(t);
+
+        if (!monthlyData[key]) {
+          monthlyData[key] = {
+            year,
+            month,
+            monthName,
+            label: `${monthName.substring(0, 3)} '${String(year).substring(2)}`,
+            grossPnl: 0,
+            netPnl: 0,
+            tradesCount: 0
+          };
+        }
+
+        monthlyData[key].grossPnl += details.grossPnl;
+        monthlyData[key].netPnl += details.netPnl;
+        monthlyData[key].tradesCount += 1;
+      } catch (err) {
+        // ignore
+      }
+    });
+
+    // Sort chronologically
+    const sortedKeys = Object.keys(monthlyData).sort();
+    
+    // We compute percentage returns on overall capital (tradingCapital)
+    const dataList = sortedKeys.map((key) => {
+      const monthObj = monthlyData[key];
+      const returnPercent = tradingCapital > 0 ? (monthObj.netPnl / tradingCapital) * 100 : 0;
+      const hitTarget = returnPercent >= 4.0;
+      return {
+        ...monthObj,
+        returnPercent,
+        hitTarget
+      };
+    });
+
+    // Is there any month that hit the 4% target?
+    const targetAchievedMonths = dataList.filter(item => item.hitTarget);
+    const anyMonthHitTarget = targetAchievedMonths.length > 0;
+
+    return {
+      dataList,
+      anyMonthHitTarget,
+      targetAchievedMonths
+    };
+  }, [trades, tradingCapital]);
+
+
 
   const formatCurrency = (val: number) => {
     return new Intl.NumberFormat('en-IN', {
@@ -670,7 +746,7 @@ export default function TradingJournal({
         </div>
 
         <div className="flex items-center gap-2.5 w-full sm:w-auto">
-          {journalSubTab !== 'analytics' && (
+          {journalSubTab !== 'analytics' && journalSubTab !== 'diaries' && (
             <button
               onClick={exportCSV}
               className="flex items-center gap-2 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-800 rounded-xl border border-slate-200 dark:border-zinc-800 shadow-sm shrink-0 transition-colors"
@@ -690,6 +766,32 @@ export default function TradingJournal({
       {/* Analytics Matrix tab */}
       {journalSubTab === 'analytics' ? (
         <div className="space-y-6">
+          {/* Target 4% Monthly Goal Celebration Banner */}
+          {monthlyMetrics.anyMonthHitTarget && (
+            <div className="p-4 bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/50 rounded-2xl shadow-sm flex flex-col sm:flex-row items-center justify-between gap-4 animate-in fade-in duration-300">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 bg-emerald-500 text-white rounded-xl shadow-md shrink-0">
+                  <CheckCircle2 size={20} />
+                </div>
+                <div>
+                  <h4 className="font-bold text-slate-900 dark:text-zinc-50 text-xs sm:text-sm font-display">Target Achieved! Monthly Goal Cleared 🚀</h4>
+                  <p className="text-[10px] text-slate-500 dark:text-zinc-400 mt-0.5">
+                    You achieved your target of <strong className="text-emerald-600 dark:text-emerald-400 font-bold">4% or more return</strong> on overall capital in:{' '}
+                    <span className="font-extrabold font-mono text-emerald-600 dark:text-emerald-400">
+                      {monthlyMetrics.targetAchievedMonths.map(m => `${m.monthName} ${m.year} (${m.returnPercent.toFixed(1)}%)`).join(', ')}
+                    </span>
+                  </p>
+                </div>
+              </div>
+              <button 
+                onClick={() => setShowCelebrationModal(true)}
+                className="px-4 py-2 bg-emerald-500 hover:bg-emerald-600 active:scale-95 text-white font-extrabold text-[11px] rounded-xl tracking-wide uppercase shadow transition-all shrink-0 flex items-center gap-1.5"
+              >
+                🎉 This month you achieved goal of 4%
+              </button>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="p-4 bg-white dark:bg-zinc-900 border border-slate-100 dark:border-zinc-800 rounded-2xl shadow-sm">
               <span className="text-[10px] font-bold text-slate-400 dark:text-zinc-500 uppercase tracking-wider font-mono">Win Rate</span>
@@ -722,6 +824,127 @@ export default function TradingJournal({
               </h4>
               <p className="text-[10px] text-slate-500 mt-1">From {openTrades.length} active positions</p>
             </div>
+          </div>
+
+          {/* Month by Month Capital Return Chart Card */}
+          <div className="p-5 bg-white dark:bg-zinc-900 border border-slate-100 dark:border-zinc-800 rounded-2xl shadow-sm space-y-5">
+            <div className="flex justify-between items-center">
+              <div>
+                <h3 className="font-semibold text-slate-900 dark:text-zinc-100 font-display text-sm">Month-by-Month Return Chart (Overall Capital)</h3>
+                <p className="text-[10px] text-slate-500 font-mono">Net return % and actual amount relative to overall trading capital ({formatCurrency(tradingCapital)})</p>
+              </div>
+              <div className="flex gap-3">
+                <span className="flex items-center gap-1 text-[9px] text-slate-400 font-bold font-mono">
+                  <span className="w-2.5 h-2.5 bg-emerald-500 rounded" />
+                  Positive %
+                </span>
+                <span className="flex items-center gap-1 text-[9px] text-slate-400 font-bold font-mono">
+                  <span className="w-2.5 h-2.5 bg-rose-500 rounded" />
+                  Negative %
+                </span>
+              </div>
+            </div>
+
+            {monthlyMetrics.dataList.length === 0 ? (
+              <div className="text-center py-12 text-slate-400 italic text-xs">
+                No monthly data available yet. Add closed trade logs to track performance by month.
+              </div>
+            ) : (
+              <>
+                <div className="h-64 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={monthlyMetrics.dataList} margin={{ top: 15, right: 10, left: 10, bottom: 5 }}>
+                      <XAxis 
+                        dataKey="label" 
+                        stroke="#888888" 
+                        fontSize={9} 
+                        tickLine={false} 
+                        axisLine={false}
+                      />
+                      <YAxis 
+                        stroke="#888888" 
+                        fontSize={9} 
+                        tickLine={false} 
+                        axisLine={false}
+                        tickFormatter={(val) => `${val >= 0 ? '+' : ''}${val}%`}
+                      />
+                      <Tooltip 
+                        content={({ active, payload }: any) => {
+                          if (active && payload && payload.length) {
+                            const data = payload[0].payload;
+                            return (
+                              <div className="bg-slate-950 text-white border border-zinc-800 p-3 rounded-xl shadow-lg font-mono text-[10px] space-y-1">
+                                <p className="font-bold text-slate-300">{data.monthName} {data.year}</p>
+                                <p className={`font-bold ${data.netPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                                  Net P&L: {data.netPnl >= 0 ? '+' : ''}{formatCurrency(data.netPnl)}
+                                </p>
+                                <p className={`font-bold ${data.returnPercent >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                                  Return on Capital: {data.returnPercent >= 0 ? '+' : ''}{data.returnPercent.toFixed(2)}%
+                                </p>
+                                <p className="text-slate-400">Total Trades: {data.tradesCount}</p>
+                                <p className="text-slate-400">Target 4% Goal: {data.hitTarget ? '✅ ACHIEVED' : '❌ NOT REACHED'}</p>
+                              </div>
+                            );
+                          }
+                          return null;
+                        }}
+                      />
+                      <ReferenceLine y={0} stroke="#94a3b8" strokeWidth={1} />
+                      <ReferenceLine y={4} stroke="#10b981" strokeDasharray="3 3" strokeWidth={1.5} label={{ value: 'Target 4%', fill: '#10b981', fontSize: 8, position: 'insideTopLeft' }} />
+                      <Bar dataKey="returnPercent" radius={[4, 4, 0, 0]}>
+                        {monthlyMetrics.dataList.map((entry, index) => (
+                          <Cell 
+                            key={`cell-${index}`} 
+                            fill={entry.returnPercent >= 4.0 ? '#059669' : entry.returnPercent >= 0 ? '#10b981' : '#f43f5e'} 
+                          />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+
+                {/* Grid ledger breakdown of months */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                  {monthlyMetrics.dataList.map((m) => (
+                    <div 
+                      key={`${m.year}-${m.month}`}
+                      className={`p-3 rounded-xl border ${
+                        m.hitTarget 
+                          ? 'bg-emerald-50/40 dark:bg-emerald-950/10 border-emerald-200 dark:border-emerald-900/40' 
+                          : m.netPnl >= 0
+                          ? 'bg-slate-50/50 dark:bg-zinc-900/30 border-slate-100 dark:border-zinc-800'
+                          : 'bg-rose-50/30 dark:bg-rose-950/10 border-rose-100 dark:border-rose-900/20'
+                      }`}
+                    >
+                      <div className="flex justify-between items-start">
+                        <div>
+                          <h4 className="font-bold text-slate-800 dark:text-zinc-200 text-[11px]">{m.monthName} {m.year}</h4>
+                          <p className="text-[9px] text-slate-400 font-mono mt-0.5">{m.tradesCount} trades taken</p>
+                        </div>
+                        <span className={`text-[10px] font-black font-mono px-2 py-0.5 rounded ${
+                          m.netPnl >= 0 ? 'bg-emerald-100/60 text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-400' : 'bg-rose-100/60 text-rose-700 dark:bg-rose-950/30 dark:text-rose-400'
+                        }`}>
+                          {m.returnPercent >= 0 ? '+' : ''}{m.returnPercent.toFixed(1)}%
+                        </span>
+                      </div>
+                      
+                      <div className="mt-2 flex justify-between items-center text-[10px] font-mono pt-1.5 border-t border-dashed border-slate-100 dark:border-zinc-800/50">
+                        <span className="text-slate-400">Net Return:</span>
+                        <span className={`font-bold ${getPAndLColor(m.netPnl)}`}>
+                          {m.netPnl >= 0 ? '+' : ''}{formatCurrency(m.netPnl)}
+                        </span>
+                      </div>
+
+                      {m.hitTarget && (
+                        <div className="mt-2 text-center py-1 bg-emerald-500 text-white rounded-lg text-[8px] font-bold tracking-wide uppercase">
+                          🎯 4% TARGET REACHED!
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -2072,6 +2295,69 @@ export default function TradingJournal({
                 <button type="submit" className="flex-1 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm">Save Changes</button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* GOAL CELEBRATION MODAL */}
+      {showCelebrationModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setShowCelebrationModal(false)} />
+          <div className="relative bg-white dark:bg-zinc-900 rounded-3xl shadow-2xl w-full max-w-md border border-emerald-100 dark:border-emerald-950/40 p-6 overflow-hidden text-center animate-in zoom-in-95 duration-200">
+            {/* Ambient celebration backdrop */}
+            <div className="absolute -top-12 -left-12 w-28 h-28 bg-emerald-400/10 rounded-full blur-2xl" />
+            <div className="absolute -bottom-12 -right-12 w-28 h-28 bg-amber-400/10 rounded-full blur-2xl" />
+
+            <div className="space-y-5">
+              <div className="inline-flex items-center justify-center w-16 h-16 bg-emerald-100 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 rounded-full text-3xl shadow-inner animate-bounce">
+                🏆
+              </div>
+              
+              <div className="space-y-1.5">
+                <h3 className="text-lg font-black text-slate-900 dark:text-zinc-50 font-display">Target 4% Cleared! 🎉</h3>
+                <p className="text-[11px] text-slate-500 dark:text-zinc-400 font-medium">
+                  Congratulations! Your monthly trading operations cleared the optimal ROI threshold.
+                </p>
+              </div>
+
+              <div className="bg-slate-50 dark:bg-zinc-950 rounded-2xl p-4 border border-slate-100 dark:border-zinc-850 text-xs space-y-2 font-mono">
+                <div className="text-left space-y-1">
+                  <span className="text-[9px] text-slate-400 uppercase tracking-wider block font-bold">Goal Stats</span>
+                  <div className="flex justify-between font-bold text-[11px] text-slate-700 dark:text-zinc-300">
+                    <span>Monthly Goal:</span>
+                    <span className="text-emerald-500 font-extrabold">4.00% Return</span>
+                  </div>
+                  <div className="flex justify-between font-bold text-[11px] text-slate-700 dark:text-zinc-300">
+                    <span>Active Capital Base:</span>
+                    <span className="text-slate-900 dark:text-zinc-50">{formatCurrency(tradingCapital)}</span>
+                  </div>
+                </div>
+                <div className="border-t border-dashed border-slate-200 dark:border-zinc-800 pt-2 text-left">
+                  <span className="text-[9px] text-slate-400 uppercase tracking-wider block font-bold">Achieved Milestones</span>
+                  <div className="space-y-1 mt-1 max-h-24 overflow-y-auto">
+                    {monthlyMetrics.targetAchievedMonths.map((m) => (
+                      <div key={`${m.year}-${m.month}`} className="flex justify-between items-center text-[10px] text-slate-600 dark:text-zinc-400 bg-emerald-500/10 dark:bg-emerald-500/5 px-2 py-1 rounded">
+                        <span className="font-bold text-slate-800 dark:text-zinc-300">{m.monthName} {m.year}</span>
+                        <span className="font-extrabold text-emerald-600 dark:text-emerald-400">+{m.returnPercent.toFixed(2)}% (+{formatCurrency(m.netPnl)})</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <p className="text-[10px] text-slate-400 dark:text-zinc-500 italic">
+                “Compounding interest is the eighth wonder of the world. He who understands it, earns it.”
+              </p>
+
+              <div className="pt-2">
+                <button
+                  onClick={() => setShowCelebrationModal(false)}
+                  className="w-full py-2.5 bg-emerald-500 hover:bg-emerald-600 active:scale-95 text-white font-extrabold text-xs rounded-xl tracking-wide shadow-md transition-all"
+                >
+                  Dismiss & Continue Journey ⚔️
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}
